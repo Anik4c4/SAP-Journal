@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>SAP Journal - Blob Export</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #f4f4f4; font-size: 11px; }
+        .container { background: white; padding: 20px; border-radius: 5px; box-shadow: 0 0 10px rgba(0,0,0,0.1); margin: 10px; }
+        .bulk-area { background: #e3f2fd; padding: 15px; border-radius: 5px; margin-bottom: 15px; border: 1px solid #90caf9; }
+        textarea { width: 100%; height: 60px; margin-top: 5px; font-family: monospace; border: 1px solid #ccc; padding: 5px; }
+        .top-bar { display: flex; gap: 10px; margin-bottom: 15px; align-items: flex-end; flex-wrap: wrap; background: #eee; padding: 10px; border-radius: 4px; }
+        .input-group { display: flex; flex-direction: column; }
+        label { font-weight: bold; margin-bottom: 2px; color: #333; font-size: 10px; }
+        input { padding: 4px; border: 1px solid #999; border-radius: 2px; width: 110px; }
+        .pk40-box { border: 2px solid #2e7d32 !important; background: #f1f8e9; }
+        .text-box { width: 150px; border: 1px solid #1976d2; }
+        .doc-type-box { width: 60px; font-weight: bold; text-align: center; border: 1px solid #e65100; }
+        button { cursor: pointer; font-weight: bold; border: none; padding: 8px 15px; border-radius: 3px; margin-top: 5px; }
+        .btn-dl { background: #2e7d32; color: white; }
+        .btn-add { background: #1976d2; color: white; }
+        .btn-clear { background: #d32f2f; color: white; margin-left: 5px; }
+        .scroll-container { overflow-x: auto; border: 1px solid #ccc; margin-top: 10px; max-height: 400px; }
+        table { border-collapse: collapse; white-space: nowrap; width: 100%; }
+        th { padding: 10px 5px; border: 1px solid #bbb; text-align: left; position: sticky; top: 0; background: #ddd; z-index: 10; }
+        td { padding: 6px; border: 1px solid #ddd; background: #fff; height: 15px; }
+        .amt { text-align: right; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="bulk-area">
+        <label><strong>Bulk Entry:</strong> Paste 3 columns (Doc Date | Posting Date | Amount)</label>
+        <textarea id="bulkInput" placeholder="2026-03-25  2026-03-25  5000.23"></textarea>
+        <div>
+            <button class="btn-add" onclick="processBulk()">Generate Bulk Rows</button>
+            <button class="btn-clear" onclick="clearTable()">Clear Table</button>
+        </div>
+    </div>
+
+    <div class="top-bar">
+        <div class="input-group"><label>Doc Date</label><input type="date" id="docDate" oninput="sync()"></div>
+        <div class="input-group"><label>Post Date</label><input type="date" id="postDate" oninput="sync()"></div>
+        <div class="input-group"><label>Amount</label><input type="number" step="0.01" id="uiVal" placeholder="0.00" oninput="sync()"></div>
+        
+        <div class="input-group"><label style="color:#e65100">Doc Type</label><input type="text" id="docType" value="SA" class="doc-type-box" oninput="sync()"></div>
+        
+        <div class="input-group"><label style="color:#2e7d32">Acc (PK 40)</label><input type="text" id="acc40" value="23020011" class="pk40-box" oninput="sync()"></div>
+        <div class="input-group"><label style="color:#2e7d32">House Bank</label><input type="text" id="hBank40" value="AGRRM" class="pk40-box" oninput="sync()"></div>
+        <div class="input-group"><label style="color:#2e7d32">Bank Acct ID</label><input type="text" id="bId40" value="CC804" class="pk40-box" oninput="sync()"></div>
+        <div class="input-group"><label style="color:blue">Acc (PK 50)</label><input type="text" id="acc50" value="12090101" oninput="sync()"></div>
+        
+        <div class="input-group"><label style="color:darkblue">Header Text</label><input type="text" id="hText" value="BANK - ONLINE COLLECTION" class="text-box" oninput="sync()"></div>
+        <div class="input-group"><label style="color:darkblue">Assignment</label><input type="text" id="assignText" value="BANK - ONLINE" class="text-box" oninput="sync()"></div>
+        <div class="input-group"><label style="color:darkblue">Item Note (Text)</label><input type="text" id="itemNote" value="BANK - ONLINE COLLECTION" class="text-box" oninput="sync()"></div>
+        
+        <button class="btn-dl" onclick="exportToExcelBlob()">Download Excel (CSV)</button>
+    </div>
+
+    <div class="scroll-container">
+        <table id="sapFullTable">
+            <thead>
+                <tr>
+                    <th>Index</th><th>Document Date</th><th>Posting Date</th><th>Document Type</th><th>Company Code</th><th>Currency</th><th>Exchange Rate</th><th>Reference</th><th>Document Header Text</th><th>Posting Key</th><th>Account</th><th>Special G/L Indicator</th><th>Amount in Document Currency</th><th>Amount in Local Currency</th><th>Tax Code</th><th>Base Unit Measure (Units)</th><th>Credit Control Area</th><th>Profit Center</th><th>Cost Center</th><th>Assignment</th><th>Sales Order No.</th><th>Purchase Order No.</th><th>Text (Item Note)</th><th>Business Area</th><th>Order No.</th><th>WBS Element</th><th>Payment Terms (Days)</th><th>House Bank</th><th>Bank Account ID</th>
+                </tr>
+            </thead>
+            <tbody id="journalBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    function formatDate(dateStr) {
+        if(!dateStr) return "";
+        const d = new Date(dateStr);
+        if(isNaN(d)) return dateStr;
+        return `${String(d.getDate()).padStart(2,'0')}.${String(d.getMonth()+1).padStart(2,'0')}.${d.getFullYear()}`;
+    }
+
+    // অ্যামাউন্ট ফরম্যাটিং ফাংশন
+    function formatAmount(val) {
+        let num = parseFloat(val);
+        if (isNaN(num)) return "";
+        // যদি দশমিক থাকে তবে তা রাখবে, নাহলে পূর্ণসংখ্যা দেখাবে (.০০ বাদ দিবে)
+        return Number.isInteger(num) ? num.toString() : num.toString();
+    }
+
+    function getRowHtml(idx, docD, postD, pKey, acc, amt, hb, bi) {
+        const dType = document.getElementById('docType').value;
+        const hText = document.getElementById('hText').value;
+        const assign = document.getElementById('assignText').value;
+        const note = document.getElementById('itemNote').value;
+        const displayAmt = formatAmount(amt);
+
+        return `<tr>
+            <td>${idx}</td><td>${docD}</td><td>${postD}</td><td>${dType}</td><td>1000</td><td>BDT</td><td></td><td></td><td>${hText}</td>
+            <td>${pKey}</td><td>${acc}</td><td></td><td class="amt">${displayAmt}</td><td></td><td></td><td></td><td></td><td>10909001</td><td></td>
+            <td>${assign}</td><td></td><td></td><td>${note}</td><td></td><td></td><td></td><td></td><td>${hb}</td><td>${bi}</td>
+        </tr>`;
+    }
+
+    function sync() {
+        const docD = formatDate(document.getElementById('docDate').value);
+        const postD = formatDate(document.getElementById('postDate').value);
+        const val = document.getElementById('uiVal').value; // রাউন্ডিং বাদ দেওয়া হয়েছে
+        const a40 = document.getElementById('acc40').value, hb = document.getElementById('hBank40').value, bi = document.getElementById('bId40').value, a50 = document.getElementById('acc50').value;
+        
+        document.getElementById('journalBody').innerHTML = getRowHtml(1, docD, postD, "40", a40, val, hb, bi) + getRowHtml(1, docD, postD, "50", a50, val, "", "");
+    }
+
+    function processBulk() {
+        const input = document.getElementById('bulkInput').value.trim();
+        if(!input) return;
+        const a40 = document.getElementById('acc40').value, hb = document.getElementById('hBank40').value, bi = document.getElementById('bId40').value, a50 = document.getElementById('acc50').value;
+        const lines = input.split('\n'), tbody = document.getElementById('journalBody');
+        tbody.innerHTML = ''; 
+        lines.forEach((line, i) => {
+            const p = line.split(/[\t\s]+/); 
+            if(p.length < 3) return; 
+            const dD = formatDate(p[0]), pD = formatDate(p[1]), v = p[2];
+            tbody.innerHTML += getRowHtml(i+1, dD, pD, "40", a40, v, hb, bi) + getRowHtml(i+1, dD, pD, "50", a50, v, "", "");
+        });
+    }
+
+    function clearTable() {
+        document.getElementById('journalBody').innerHTML = '';
+        document.getElementById('bulkInput').value = '';
+    }
+
+    function exportToExcelBlob() {
+        const table = document.getElementById("sapFullTable");
+        let csv = [];
+        const rows = table.querySelectorAll("tr");
+        
+        for (let i = 0; i < rows.length; i++) {
+            let row = [], cols = rows[i].querySelectorAll("td, th");
+            for (let j = 0; j < cols.length; j++) {
+                let data = cols[j].innerText.replace(/(\r\n|\n|\r)/gm, "").replace(/(\s\s+)/gm, ' ');
+                data = data.replace(/"/g, '""'); 
+                row.push('"' + data + '"');
+            }
+            csv.push(row.join(","));
+        }
+
+        const csvString = csv.join("\n");
+        const blob = new Blob(["\ufeff" + csvString], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement("a");
+        const url = URL.createObjectURL(blob);
+        
+        link.setAttribute("href", url);
+        link.setAttribute("download", "SAP_Journal_" + new Date().getTime() + ".csv");
+        link.style.visibility = 'hidden';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+
+    window.onload = sync;
+</script>
+</body>
+</html>
